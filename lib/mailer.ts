@@ -1,5 +1,14 @@
 import nodemailer from 'nodemailer';
 
+// Attachment type definition
+type Attachment = {
+  filename?: string;
+  content?: string | Buffer;
+  path?: string;
+  contentType?: string;
+  cid?: string;
+};
+
 // Create reusable transporter object using Gmail SMTP
 const transporter = nodemailer.createTransport({
   service: 'gmail',
@@ -25,7 +34,7 @@ export const sendEmail = async (
   to: string,
   subject: string,
   html: string,
-  attachments?: nodemailer.Attachment[]
+  attachments?: Attachment[]
 ) => {
   try {
     const info = await transporter.sendMail({
