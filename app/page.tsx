@@ -1,10 +1,13 @@
 'use client';
 
+import Link from 'next/link';
 import { useState } from 'react';
+import { JOB_TYPES } from '@/lib/job-templates';
 
 export default function Home() {
   const [emails, setEmails] = useState<string[]>(['']);
   const [jobType, setJobType] = useState('React Developer');
+  const [recruiterPhone, setRecruiterPhone] = useState('');
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [results, setResults] = useState<Array<{ email: string; success: boolean; message: string }>>([]);
@@ -49,7 +52,7 @@ export default function Home() {
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ emails: emailsToSend, jobType }),
+        body: JSON.stringify({ emails: emailsToSend, jobType, recruiterPhone }),
       });
 
       const data = await response.json();
@@ -70,6 +73,7 @@ export default function Home() {
         
         // Reset form
         setEmails(['']);
+        setRecruiterPhone('');
       } else {
         setMessage({ type: 'error', text: data.error || 'Failed to send emails' });
       }
@@ -83,7 +87,12 @@ export default function Home() {
   return (
     <div style={styles.container}>
       <div style={styles.card}>
-        <h1 style={styles.title}>Job Application Email Sender</h1>
+        <div style={styles.titleRow}>
+          <h1 style={styles.title}>Job Application Email Sender</h1>
+          <Link href="/applications" style={styles.trackerLink}>
+            View Tracker →
+          </Link>
+        </div>
         
         <form onSubmit={handleSubmit} style={styles.form}>
           <div style={styles.formGroup}>
@@ -126,6 +135,21 @@ export default function Home() {
           </div>
 
           <div style={styles.formGroup}>
+            <label htmlFor="recruiterPhone" style={styles.label}>
+              Recruiter Phone Number <span style={styles.optional}>(optional)</span>
+            </label>
+            <input
+              id="recruiterPhone"
+              type="tel"
+              value={recruiterPhone}
+              onChange={(e) => setRecruiterPhone(e.target.value)}
+              placeholder="+91 98765 43210"
+              style={styles.inputFull}
+              disabled={loading}
+            />
+          </div>
+
+          <div style={styles.formGroup}>
             <label htmlFor="jobType" style={styles.label}>
               Job Type
             </label>
@@ -136,8 +160,11 @@ export default function Home() {
               style={styles.select}
               disabled={loading}
             >
-              <option value="React Developer">React Developer</option>
-              <option value="React Native Developer">React Native Developer</option>
+              {JOB_TYPES.map((type) => (
+                <option key={type} value={type}>
+                  {type}
+                </option>
+              ))}
             </select>
           </div>
 
@@ -202,12 +229,24 @@ const styles: { [key: string]: React.CSSProperties } = {
     width: '100%',
     maxWidth: '500px',
   },
+  titleRow: {
+    display: 'flex',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: '12px',
+    marginBottom: '30px',
+  },
   title: {
     fontSize: '24px',
     fontWeight: 'bold',
-    marginBottom: '30px',
-    textAlign: 'center',
     color: '#333',
+    margin: 0,
+  },
+  trackerLink: {
+    fontSize: '13px',
+    color: '#0070f3',
+    textDecoration: 'none',
+    whiteSpace: 'nowrap',
   },
   form: {
     display: 'flex',
@@ -262,6 +301,20 @@ const styles: { [key: string]: React.CSSProperties } = {
     fontSize: '14px',
     fontWeight: '500',
     color: '#555',
+  },
+  optional: {
+    fontWeight: '400',
+    color: '#888',
+  },
+  inputFull: {
+    width: '100%',
+    padding: '12px',
+    border: '1px solid #ddd',
+    borderRadius: '4px',
+    fontSize: '16px',
+    outline: 'none',
+    transition: 'border-color 0.2s',
+    boxSizing: 'border-box',
   },
   input: {
     flex: 1,

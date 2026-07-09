@@ -1,38 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { sendEmail } from '@/lib/mailer';
+import { prisma } from '@/lib/prisma';
+import { getExpiryDate } from '@/lib/applications';
+import { companyNameFromEmail, extractDomain } from '@/lib/company';
+import { isValidJobType, templates } from '@/lib/job-templates';
 import path from 'path';
 import fs from 'fs';
 
-// Email templates
-const templates = {
-  'React Developer': {
-    subject: 'Application for React Developer',
-    body: `Name: Usaid
-Experience: 3 years
-Skills: React Native, React.js, Next.js, TypeScript, Redux, Context API, Zustand, Tailwind CSS, ShadCN, Material UI, REST APIs, Git, Expo, Websocket, Vite, Turbopack, JWT, Axios, React Query, Vercel, Netlify, socket io, postman
-Email: m.41usaid@gmail.com
-Phone: +91 8103641119
-Portfolio: https://usaid-mustafa.vercel.app
-LinkedIn: https://in.linkedin.com/in/usaid-mustafa-749393315
-Notice Period: 0 days (Immediate Joiner)
-Preferred Location: Remote / Hybrid / Open to relocation
-Resume: Attached with this message`,
-  },
-  'React Native Developer': {
-    subject: 'Application for React Native Developer',
-    body: `Name: Usaid
-Experience: 3 years
-Skills: React Native, React.js, Next.js, TypeScript, Redux, Context API, Zustand, Tailwind CSS, Nativewind, Nativebase, Gluestack, REST APIs, GraphQL, Git, Expo, JWT, Axios, Firebase, Xcode, Android Studio, EAS, React Navigation, Figma
-Email: m.41usaid@gmail.com
-Phone: +91 8103641119
-Portfolio: https://usaid-mustafa.vercel.app
-LinkedIn: https://in.linkedin.com/in/usaid-mustafa-749393315
-Notice Period: 0 days (Immediate Joiner)
-Resume: Attached with this email`,
-  },
-};
-
-// Email validation
 const isValidEmail = (email: string): boolean => {
   const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
   return emailRegex.test(email);
@@ -41,9 +15,8 @@ const isValidEmail = (email: string): boolean => {
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
-    const { emails, jobType } = body;
+    const { emails, jobType, recruiterPhone } = body;
 
-    // Validate input
     if (!emails || !Array.isArray(emails) || emails.length === 0) {
       return NextResponse.json(
         { success: false, error: 'At least one email address is required' },
@@ -58,7 +31,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Validate all emails
     const invalidEmails = emails.filter((email: string) => !isValidEmail(email));
     if (invalidEmails.length > 0) {
       return NextResponse.json(
@@ -67,23 +39,18 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (!templates[jobType as keyof typeof templates]) {
+    if (!isValidJobType(jobType)) {
       return NextResponse.json(
         { success: false, error: 'Invalid job type' },
         { status: 400 }
       );
     }
 
-    // Get template
-    const template = templates[jobType as keyof typeof templates];
-
-    // Convert plain text to HTML (preserve line breaks)
+    const template = templates[jobType];
     const htmlBody = template.body.replace(/\n/g, '<br>');
 
-    // Get CV file path
     const cvPath = path.join(process.cwd(), 'public', 'Usaid-CV.pdf');
 
-    // Check if CV file exists
     if (!fs.existsSync(cvPath)) {
       return NextResponse.json(
         { success: false, error: 'CV file not found. Please ensure Usaid-CV.pdf is in the public folder.' },
@@ -91,16 +58,20 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Read CV file once (reuse for all emails)
     const cvBuffer = fs.readFileSync(cvPath);
-
-    // Send emails separately to each recipient
     const results = [];
-    
+    const appliedAt = new Date();
+    const expiresAt = getExpiryDate(appliedAt);
+    const phone = typeof recruiterPhone === 'string' ? recruiterPhone.trim() || null : null;
+
     for (const email of emails) {
+      const normalizedEmail = email.trim().toLowerCase();
+      const domain = extractDomain(normalizedEmail);
+      const companyName = companyNameFromEmail(normalizedEmail);
+
       try {
         const result = await sendEmail(
-          email,
+          normalizedEmail,
           template.subject,
           htmlBody,
           [
@@ -111,39 +82,78 @@ export async function POST(request: NextRequest) {
           ]
         );
 
+        const application = await prisma.application.create({
+          data: {
+            email: normalizedEmail,
+            domain,
+            companyName,
+            jobType,
+            subject: template.subject,
+            status: 'applied',
+            appliedAt,
+            expiresAt,
+            messageId: result.messageId,
+            emailSent: true,
+            jobTitle: jobType,
+            source: 'email-sender',
+            recruiterPhone: phone,
+          },
+        });
+
         results.push({
-          email,
+          email: normalizedEmail,
           success: true,
           message: 'Email sent successfully',
           messageId: result.messageId,
+          applicationId: application.id,
         });
-      } catch (error: any) {
+      } catch (error: unknown) {
+        const errorMessage = error instanceof Error ? error.message : 'Failed to send email';
+
+        const application = await prisma.application.create({
+          data: {
+            email: normalizedEmail,
+            domain,
+            companyName,
+            jobType,
+            subject: template.subject,
+            status: 'applied',
+            appliedAt,
+            expiresAt,
+            emailSent: false,
+            sendError: errorMessage,
+            jobTitle: jobType,
+            source: 'email-sender',
+            recruiterPhone: phone,
+          },
+        });
+
         results.push({
-          email,
+          email: normalizedEmail,
           success: false,
-          message: error.message || 'Failed to send email',
+          message: errorMessage,
+          applicationId: application.id,
         });
       }
     }
 
-    // Check if all emails were sent successfully
-    const allSuccess = results.every(r => r.success);
-    const successCount = results.filter(r => r.success).length;
+    const allSuccess = results.every((r) => r.success);
+    const successCount = results.filter((r) => r.success).length;
 
     return NextResponse.json({
       success: allSuccess,
       message: `${successCount} of ${emails.length} email(s) sent successfully`,
       results,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('API Error:', error);
+    const errorMessage = error instanceof Error ? error.message : 'Failed to send emails';
     return NextResponse.json(
       {
         success: false,
-        error: error.message || 'Failed to send emails',
+        error: errorMessage,
       },
       { status: 500 }
     );
   }
 }
-
